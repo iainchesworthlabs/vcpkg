@@ -10,11 +10,22 @@ permissions: {}
 jobs:
   sync:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: write
+    timeout-minutes: 15
     steps:
+      # The token of the job cannot push a change of a workflow file, and upstream changes them
+      # from time to time. A deploy key of this repository can.
       - name: Fast-forward master from upstream
         env:
-          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
-        run: gh api --method POST "repos/${GITHUB_REPOSITORY}/merge-upstream" -f branch=master
+          SYNC_DEPLOY_KEY: ${{ secrets.SYNC_DEPLOY_KEY }}
+        run: |
+          key="${RUNNER_TEMP}/sync_key"
+          hosts="${RUNNER_TEMP}/known_hosts"
+          trap 'rm -f "${key}"' EXIT
+          (umask 077 && printf '%s\n' "${SYNC_DEPLOY_KEY}" > "${key}")
+          # https://api.github.com/meta, ssh_keys
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "${hosts}"
+          export GIT_SSH_COMMAND="ssh -i ${key} -o IdentitiesOnly=yes -o UserKnownHostsFile=${hosts}"
+
+          git clone --quiet --bare --single-branch --branch master https://github.com/microsoft/vcpkg upstream.git
+          # Without --force, so git refuses anything that is not a fast-forward.
+          git -C upstream.git push "git@github.com:${GITHUB_REPOSITORY}.git" refs/heads/master:refs/heads/master
